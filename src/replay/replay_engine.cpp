@@ -64,31 +64,35 @@ Status ReplayEngine::replay_events(const std::vector<CanonicalEvent>& events,
         return Status::OK();
     }
 
-    auto start_time = std::chrono::high_resolution_clock::now();
+    using Clock = std::chrono::steady_clock;
+    const auto start_time = Clock::now();
 
     const u64 initial_count = stats_.total_events;
     const u64 rate = options_.rate_limit_events_per_sec;
     const u64 batch_size = rate > 0 ? std::max<u64>(1, rate / 100) : 1000;
     u64 batch_count = 0;
+    auto pace = [&] {
+        const auto elapsed_target = std::chrono::duration<double>(
+            static_cast<double>(stats_.total_events - initial_count) / static_cast<double>(rate));
+        const auto deadline = start_time + std::chrono::ceil<Clock::duration>(elapsed_target);
+        std::this_thread::sleep_until(deadline);
+    };
 
     for (const auto& ev : events) {
         process_event(ev, callback);
         batch_count++;
 
         if (rate > 0 && batch_count >= batch_size) {
-            auto now = std::chrono::high_resolution_clock::now();
-            double elapsed_sec = std::chrono::duration<double>(now - start_time).count();
-            double expected_sec = static_cast<double>(stats_.total_events - initial_count) / static_cast<double>(rate);
-
-            if (expected_sec > elapsed_sec) {
-                auto sleep_duration = std::chrono::duration<double>(expected_sec - elapsed_sec);
-                std::this_thread::sleep_for(sleep_duration);
-            }
+            pace();
             batch_count = 0;
         }
     }
+    // A short segment or final partial batch must consume its rate budget too.
+    if (rate > 0 && batch_count > 0) {
+        pace();
+    }
 
-    auto end_time = std::chrono::high_resolution_clock::now();
+    const auto end_time = Clock::now();
     stats_.elapsed_wall_ns += static_cast<u64>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time).count());
 
