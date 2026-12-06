@@ -430,3 +430,20 @@ VT_TEST(repair_regression_tests, error_messages_own_temporary_and_mutated_string
         VT_ASSERT_EQ(std::string(result.status().message()), "Unknown column reference: missing");
     }
 }
+
+VT_TEST(repair_regression_tests, replay_rate_limit_counts_a_partial_batch) {
+    constexpr u64 rate = 2'000;
+    // The rate limiter batches in groups of rate / 100. A 19-event
+    // segment still owes the full 9.5 ms even though no batch filled.
+    constexpr std::size_t count = 19;
+    ReplayOptions options;
+    options.rate_limit_events_per_sec = rate;
+    ReplayEngine replay(options);
+    std::vector<CanonicalEvent> events(count);
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        events[i].sequence = i + 1;
+    }
+    VT_ASSERT(replay.replay_events(events).ok());
+    VT_ASSERT_EQ(replay.stats().total_events, count);
+    VT_ASSERT(replay.stats().elapsed_wall_ns >= 9'500'000);
+}
