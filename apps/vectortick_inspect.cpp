@@ -81,6 +81,10 @@ int main(int argc, char* argv[]) {
             print_usage(argv[0]);
             return 0;
         } else if (argv[i][0] != '-') {
+            if (!segment_file.empty()) {
+                std::cerr << "Expected one segment file, got an extra input: " << argv[i] << "\n";
+                return 1;
+            }
             segment_file = argv[i];
         } else {
             std::cerr << "Unknown option: " << argv[i] << "\n";
