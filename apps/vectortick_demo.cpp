@@ -15,16 +15,42 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <string>
 #include <vector>
 
 using namespace vectortick;
 
+static void print_demo_usage(const char *prog) {
+    std::cout << "Usage: " << prog << " [output.vts]\n";
+    std::cout << "Write a synthetic market-data segment and run the demo queries.\n";
+    std::cout << "Options:\n";
+    std::cout << "  -h, --help      Show this help\n";
+}
+
 int main(int argc, char *argv[]) {
+    std::string demo_segment = "demo_market_data.vts";
+    if (argc > 1 && argv[1] != nullptr) {
+        std::string arg = argv[1];
+        if (arg == "-h" || arg == "--help") {
+            print_demo_usage(argv[0]);
+            return 0;
+        }
+        if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "Unknown option: " << arg << "\n";
+            print_demo_usage(argv[0]);
+            return 1;
+        }
+    }
+    if (argc > 2) {
+        std::cerr << "Too many arguments\n";
+        print_demo_usage(argv[0]);
+        return 1;
+    }
+
     std::cout << "========================================================\n";
     std::cout << "       VectorTick Columnar Analytics Engine Demo         \n";
     std::cout << "========================================================\n\n";
 
-    std::string demo_segment = "demo_market_data.vts";
     if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
         demo_segment = argv[1];
     } else if (const char *env_seg = std::getenv("VECTORTICK_DEMO_SEGMENT")) {

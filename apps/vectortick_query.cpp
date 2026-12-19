@@ -26,7 +26,7 @@ void print_usage(const char* prog) {
     std::cerr << "  -l <limit>        Limit number of results\n";
     std::cerr << "  --json [file]     Output result as JSON (to file or stdout)\n";
     std::cerr << "  -v                Verbose output\n";
-    std::cerr << "  -h                Show this help\n";
+    std::cerr << "  -h, --help        Show this help\n";
 }
 
 void print_table(const QueryResult& qres, std::ostream& out) {
@@ -121,7 +121,7 @@ int main(int argc, char* argv[]) {
             }
         } else if (strcmp(argv[i], "-v") == 0) {
             verbose = true;
-        } else if (strcmp(argv[i], "-h") == 0) {
+        } else if ((strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)) {
             print_usage(argv[0]);
             return 0;
         } else if (argv[i][0] != '-') {
