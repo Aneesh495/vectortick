@@ -254,3 +254,28 @@ VT_TEST(cli_integration_tests, bench_json_generation) {
 
     std::filesystem::remove(json_file, ec);
 }
+
+VT_TEST(cli_integration_tests, demo_help_does_not_write_a_segment) {
+    int code = 0;
+    std::error_code ec;
+    std::filesystem::remove("--help", ec);
+    std::filesystem::remove("-h", ec);
+    std::string out = exec_cmd(find_bin("vectortick_demo") + " --help", code);
+    VT_ASSERT_EQ(code, 0);
+    VT_ASSERT(out.find("Usage:") != std::string::npos);
+    VT_ASSERT(!std::filesystem::exists("--help"));
+    out = exec_cmd(find_bin("vectortick_demo") + " -h", code);
+    VT_ASSERT_EQ(code, 0);
+    VT_ASSERT(out.find("Usage:") != std::string::npos);
+    VT_ASSERT(!std::filesystem::exists("-h"));
+}
+
+VT_TEST(cli_integration_tests, tools_accept_long_help) {
+    for (const char* name : {"vectortick_ingest", "vectortick_inspect", "vectortick_query", "vectortick_replay"}) {
+        int code = 0;
+        std::string out = exec_cmd(find_bin(name) + " --help", code);
+        VT_ASSERT_EQ(code, 0);
+        VT_ASSERT(out.find("Usage:") != std::string::npos);
+        VT_ASSERT(out.find("Unknown option") == std::string::npos);
+    }
+}

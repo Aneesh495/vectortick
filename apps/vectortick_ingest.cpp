@@ -18,7 +18,7 @@ void print_usage(const char* prog) {
     std::cerr << "Options:\n";
     std::cerr << "  -o <output.vts>   Output segment file (defaults to output.vts)\n";
     std::cerr << "  -v                Verbose output\n";
-    std::cerr << "  -h                Show this help\n";
+    std::cerr << "  -h, --help        Show this help\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -33,7 +33,7 @@ int main(int argc, char* argv[]) {
             named_output = argv[++i];
         } else if (strcmp(argv[i], "-v") == 0) {
             verbose = true;
-        } else if (strcmp(argv[i], "-h") == 0) {
+        } else if ((strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)) {
             print_usage(argv[0]);
             return 0;
         } else if (argv[i][0] != '-') {
