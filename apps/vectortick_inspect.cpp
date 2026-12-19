@@ -50,7 +50,7 @@ void print_usage(const char* prog) {
     std::cerr << "  -d <n>            Dump first N rows\n";
     std::cerr << "  -v                Verbose mode (show schema, metadata, and first 5 rows)\n";
     std::cerr << "  -c                Run checksum and integrity validation\n";
-    std::cerr << "  -h                Show this help\n";
+    std::cerr << "  -h, --help        Show this help\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -77,7 +77,7 @@ int main(int argc, char* argv[]) {
             show_schema = true;
             show_metadata = true;
             if (dump_rows == 0) dump_rows = 5;
-        } else if (strcmp(argv[i], "-h") == 0) {
+        } else if ((strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)) {
             print_usage(argv[0]);
             return 0;
         } else if (argv[i][0] != '-') {

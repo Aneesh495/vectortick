@@ -18,7 +18,7 @@ void print_usage(const char* prog) {
     std::cerr << "  -p                Preserve relative packet timing\n";
     std::cerr << "  -s                Verify sequence continuity\n";
     std::cerr << "  -v                Verbose output (prints each event)\n";
-    std::cerr << "  -h                Show this help\n";
+    std::cerr << "  -h, --help        Show this help\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
             preserve_timing = true;
         } else if (strcmp(argv[i], "-s") == 0) {
             verify_seq = true;
-        } else if (strcmp(argv[i], "-h") == 0) {
+        } else if ((strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)) {
             print_usage(argv[0]);
             return 0;
         } else if (argv[i][0] != '-') {
