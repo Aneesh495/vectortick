@@ -177,7 +177,7 @@ int main(int argc, char* argv[]) {
     SegmentReader reader;
     auto open_st = reader.open(segment_file);
     if (!open_st.ok()) {
-        std::cerr << "Storage Error: " << open_st.message() << "\n";
+        std::cerr << "Storage Error: " << segment_file << ": " << open_st.message() << "\n";
         return 1;
     }
 
