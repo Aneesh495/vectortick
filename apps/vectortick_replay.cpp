@@ -86,7 +86,7 @@ int main(int argc, char* argv[]) {
     
     auto status = engine.replay_segment(segment_file, callback);
     if (!status.ok()) {
-        std::cerr << "Replay error: " << status.message() << "\n";
+        std::cerr << "Replay error: " << segment_file << ": " << status.message() << "\n";
         return 1;
     }
     

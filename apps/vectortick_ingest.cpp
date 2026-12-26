@@ -72,7 +72,7 @@ int main(int argc, char* argv[]) {
     pcap::PcapReader reader;
     auto status = reader.open(input_file);
     if (!status.ok()) {
-        std::cerr << "Error opening PCAP: " << status.message() << "\n";
+        std::cerr << "Error opening PCAP " << input_file << ": " << status.message() << "\n";
         return 1;
     }
     

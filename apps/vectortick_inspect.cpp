@@ -107,7 +107,7 @@ int main(int argc, char* argv[]) {
     SegmentReader reader;
     auto status = reader.open(segment_file);
     if (!status.ok()) {
-        std::cerr << "Error opening segment: " << status.message() << "\n";
+        std::cerr << "Error opening segment " << segment_file << ": " << status.message() << "\n";
         return 1;
     }
     
