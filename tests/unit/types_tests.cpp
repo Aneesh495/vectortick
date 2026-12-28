@@ -1,10 +1,12 @@
 #include "../test_framework.hpp"
 #include "vectortick/common/types.hpp"
+#include "vectortick/common/virtual_clock.hpp"
 #include "vectortick/common/endian.hpp"
 #include "vectortick/common/crc32c.hpp"
 #include "vectortick/model/event.hpp"
 
 #include <cstring>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -152,3 +154,37 @@ VT_TEST(types_tests, crc32c_concurrent_first_use) {
     }
 }
 
+
+VT_TEST(types_tests, virtual_clock_saturates_and_preserves_concurrent_deltas) {
+    const auto max = std::numeric_limits<u64>::max();
+    VirtualClock near_end(max - 5);
+    near_end.advance_by(10);
+    VT_ASSERT_EQ(near_end.now(), max);
+    near_end.advance_by(100);
+    VT_ASSERT_EQ(near_end.now(), max);
+
+    VirtualClock clock;
+    std::vector<std::thread> workers;
+    for (int i = 0; i < 8; ++i)
+        workers.emplace_back([&] { for (int j = 0; j < 10000; ++j) clock.advance_by(1); });
+    for (auto& worker : workers) worker.join();
+    VT_ASSERT_EQ(clock.now(), 80000ULL);
+}
+
+VT_TEST(types_tests, replay_rate_wait_handles_early_virtual_time_and_wall_wrap) {
+    const auto max = std::numeric_limits<u64>::max();
+    RateController controller(1.0);
+    controller.start(100, 1000);
+    VT_ASSERT_EQ(controller.wait_duration(99, 1000), 0ULL);
+    VT_ASSERT_EQ(controller.wait_duration(120, 1005), 15ULL);
+    controller.start(10, max - 2);
+    VT_ASSERT_EQ(controller.wait_duration(20, max - 3), 11ULL);
+    VT_ASSERT_EQ(controller.wait_duration(20, max), 8ULL);
+
+    RateController extreme(1e-300);
+    extreme.start(0, 0);
+    VT_ASSERT_EQ(extreme.wait_duration(100, 0), max);
+    RateController invalid(std::numeric_limits<double>::quiet_NaN());
+    invalid.start(0,0);
+    VT_ASSERT_EQ(invalid.wait_duration(100,0), 0ULL);
+}
