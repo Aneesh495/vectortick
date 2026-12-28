@@ -2,6 +2,8 @@
 
 #include "types.hpp"
 #include <atomic>
+#include <cmath>
+#include <limits>
 
 namespace vectortick {
 
@@ -32,7 +34,15 @@ public:
     // Advance by a duration
     void advance_by(u64 duration_ns) noexcept {
         u64 current = current_time_ns_.load(std::memory_order_relaxed);
-        advance_to(current + duration_ns);
+        const u64 limit = std::numeric_limits<u64>::max();
+        while (duration_ns != 0 && current != limit) {
+            const u64 next = duration_ns > limit-current ? limit : current+duration_ns;
+            if (current_time_ns_.compare_exchange_weak(
+                    current, next, std::memory_order_release, std::memory_order_relaxed)) {
+                return;
+            }
+            // Recompute the relative advance against the new observed clock.
+        }
     }
     
     // Reset clock (for testing)
@@ -65,25 +75,28 @@ public:
     // Calculate how long to wait for a virtual time
     // Returns nanoseconds to wait, or 0 if behind or unlimited speed
     [[nodiscard]] u64 wait_duration(u64 virtual_time_ns, u64 current_wall_ns) const noexcept {
-        if (!running_ || speed_factor_ <= 0.0) {
+        if (!running_ || !std::isfinite(speed_factor_) || speed_factor_ <= 0.0 ||
+            virtual_time_ns < virtual_start_) {
             return 0;
         }
-        
-        // Calculate expected wall time for this virtual time
-        u64 virtual_elapsed = virtual_time_ns - virtual_start_;
-        u64 expected_wall_elapsed = static_cast<u64>(virtual_elapsed / speed_factor_);
-        u64 expected_wall_time = wall_start_ns_ + expected_wall_elapsed;
-        
-        if (expected_wall_time > current_wall_ns) {
-            return expected_wall_time - current_wall_ns;
-        }
-        
-        return 0;  // We're behind, no delay
+
+        // Subtract relative elapsed times, never add a potentially overflowing
+        // unsigned timestamp. Bound before converting any floating-point delay.
+        const u64 virtual_elapsed = virtual_time_ns - virtual_start_;
+        const long double wall_elapsed = current_wall_ns >= wall_start_ns_
+            ? static_cast<long double>(current_wall_ns-wall_start_ns_)
+            : -static_cast<long double>(wall_start_ns_-current_wall_ns);
+        const long double remaining = static_cast<long double>(virtual_elapsed)
+            / static_cast<long double>(speed_factor_) - wall_elapsed;
+        if (!(remaining > 0.0L)) return 0;
+        if (!std::isfinite(remaining) || remaining >= std::ldexp(1.0L,64))
+            return std::numeric_limits<u64>::max();
+        return static_cast<u64>(remaining);
     }
     
     // Set speed factor
     void set_speed_factor(double factor) noexcept {
-        speed_factor_ = factor > 0.0 ? factor : 0.0;
+        speed_factor_ = std::isfinite(factor) && factor > 0.0 ? factor : 0.0;
     }
     
     [[nodiscard]] double speed_factor() const noexcept {
