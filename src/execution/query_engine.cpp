@@ -203,7 +203,7 @@ bool query_avx2_available() noexcept {
     return available;
 }
 
-bool is_comparison(Opcode op) noexcept {
+bool is_dense_avx2_comparison(Opcode op) noexcept {
     switch (op) {
     case Opcode::EqU64: case Opcode::EqI64:
     case Opcode::NeU64: case Opcode::NeI64:
@@ -295,7 +295,7 @@ Result<std::vector<u64>> batch_expression(const Function *fn,
 #if defined(VT_QUERY_AVX2)
                 // Only dense blocks are eligible. Sparse CFG masks retain their
                 // exact per-lane control flow and checked arithmetic semantics.
-                if (n >= 4 && is_comparison(op) && query_avx2_available()
+                if (n >= 4 && is_dense_avx2_comparison(op) && query_avx2_available()
                     && (block == fn->entry_block()
                         || std::all_of(mask.begin(), mask.end(), [](u8 x) { return x != 0; }))) {
                     first_scalar_lane = dense_compare_avx2(op,
