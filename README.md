@@ -6,39 +6,39 @@
 
 VectorTick is a high-performance C++20 columnar market-data analytics engine designed for financial tick ingestion, durable columnar storage, and low-latency SQL query execution.
 
-It features wire-speed PCAP ingestion, durable VTS1 columnar segments with hardware CRC32C, a typed SQL query compiler, a vectorized SIMD executor (NEON & AVX2), native host JIT compilation with strict $W \oplus X$ security, and deterministic replay capabilities.
+It features PCAP ingestion, durable VTS1 columnar segments with hardware CRC32C, a typed SQL query compiler, a batched executor with selected NEON operations and scalar fallbacks, native host JIT compilation with strict $W \oplus X$ security, and deterministic replay capabilities.
 
 ---
 
 ## Key Features
 
-- **Wire-Speed Market Ingestion**: Decodes VTP1 packets from standard PCAP files supporting little/big-endian capture formats, nanosecond/microsecond timestamps, and 802.1Q VLAN tagging.
+- **Market Data Ingestion**: Decodes VTP1 packets from standard PCAP files supporting little/big-endian capture formats, nanosecond/microsecond timestamps, and 802.1Q VLAN tagging.
 - **Durable Columnar Storage (VTS1)**: 12 canonical market columns stored in 64-byte aligned blocks with bitpacking, dictionary encoding, run-length encoding (RLE), CRC32C integrity checksums, zone maps, and bloom filters.
 - **Transactional Catalog & Durability**: Append-only WAL journal with torn-write detection, atomic 2-phase commits, crash recovery, and segment compaction.
 - **Typed SQL Query Engine**: Case-insensitive SQL lexer and parser supporting projections, aliases, `WHERE` expressions, `GROUP BY`, aggregate functions (`COUNT`, `SUM`, `MIN`, `MAX`, `AVG`), `ORDER BY`, and `LIMIT`.
 - **Multiple Execution Backends**:
   - **Scalar Reference Interpreter**: Pure functional semantic oracle with checked arithmetic.
-  - **Portable Vectorized Executor**: Cache-conscious 1024-row chunked executor with runtime SIMD dispatch (ARM NEON & x86 AVX2).
-  - **Host JIT Compiler**: Native machine code emission for Apple Silicon AArch64 and x86-64 with strict $W \oplus X$ policy and macOS `MAP_JIT` write protection.
-- **Deterministic Market Replay**: Sequence monotonicity verification, microsecond pacing, and line-rate replay (>220 million events/sec).
+  - **Portable Vectorized Executor**: 1024-row batches with NEON fast paths for selected dense filters and sums. Selected-row operations and the current x86 implementation use scalar loops even on AVX2-capable hosts.
+  - **Host JIT Compiler**: Native machine code emission for Apple Silicon AArch64 and x86-64 with W/X memory protection. The segment-facing JIT currently materializes canonical rows before execution; direct columnar JIT access remains a separate engineering milestone.
+- **Deterministic Market Replay**: Sequence monotonicity verification, pacing and sequence checking. Replay microbenchmarks should not be interpreted as live-feed network throughput.
 - **Verification**: Unit and integration suites, native and SQL campaigns, fuzz smoke tests, and AddressSanitizer and UndefinedBehaviorSanitizer gates.
 
 ---
 
-## Verified Performance
+## Historical synthetic microbenchmarks
 
-The following metrics were measured on an Apple Silicon host (`Darwin arm64`, AppleClang, Release build):
+The following metrics were reported for the existing benchmark harness on an Apple Silicon host (`Darwin arm64`, AppleClang, Release build). They describe narrow synthetic workloads, not production market traffic or end-to-end SQL speed. The JIT/interpreter comparison repeatedly invokes a function adding constants (100 + 200), not a market-field query. The storage workload has 50,000 rows with changing sequence/timestamp values but constant instrument, price, quantity and side, making several columns unusually compressible.
 
 | Benchmark Stage | Measured Throughput | Description |
 |---|---|---|
 | **CRC32C Integrity Check** | **7.56 GB/s** | Hardware-accelerated / table CRC32C checksums |
-| **Scalar Interpreter Oracle** | **12.88 Mop/s** | Pure functional SSA interpreter |
-| **Host JIT Execution** | **136.56 Mop/s** | Native compiled machine code (10.6x speedup) |
+| **Scalar Interpreter Oracle** | **12.88 Mop/s** | Constant-expression invocation microbenchmark |
+| **Host JIT Execution** | **136.56 Mop/s** | Constant-expression native invocation (10.6x in this workload only) |
 | **Vectorized Filter Scan** | **16.00 Mrows/s** | Columnar filter scan with selection vectors |
-| **Vectorized Aggregation (NEON)** | **114.02 Mrows/s** | SIMD-accelerated sum/min/max/count reductions |
-| **VTS1 Storage Write** | **20.31 Mev/s** | Full 12-column encoded disk serialization |
-| **VTS1 Storage Read** | **23.65 Mev/s** | Columnar memory-mapped deserialization |
-| **Deterministic Replay** | **224.68 Mev/s** | Line-rate replay with monotonicity verification |
+| **Vectorized Aggregation (NEON)** | **114.02 Mrows/s** | Synthetic event aggregation path, including scalar reductions |
+| **VTS1 Storage Write** | **20.31 Mev/s** | Highly compressible synthetic segment serialization |
+| **VTS1 Storage Read** | **23.65 Mev/s** | Reading the same highly compressible segment |
+| **Deterministic Replay** | **224.68 Mev/s** | Unpaced replay of the synthetic segment |
 
 ---
 
@@ -76,7 +76,7 @@ The following metrics were measured on an Apple Silicon host (`Darwin arm64`, Ap
         v               v
 +---------------+ +---------------+
 |  Vectorized   | |   Host JIT    |
-|  SIMD (NEON)  | |  (A64 / X86)  |
+|  NEON / scalar  | |  (A64 / X86)  |
 +---------------+ +---------------+
 ```
 
@@ -112,7 +112,7 @@ Executes SQL queries against columnar segment files:
 ### 4. `vectortick_replay`
 Replays a segment file deterministically with rate limiting and monotonicity checks:
 ```bash
-# Maximum line-rate replay:
+# Unpaced replay:
 ./build/bin/vectortick_replay -s market_data.vts
 
 # Replay paced at 10,000 events/sec:
