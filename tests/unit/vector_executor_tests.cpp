@@ -173,7 +173,8 @@ VT_TEST(vector_executor_tests, actual_sql_dense_comparisons_match_reference) {
     for (auto op : operators) {
         for (const std::string& predicate : {std::string("price_ticks ") + op + " -7",
                                              std::string("sequence ") + op + " exchange_ts_ns"}) {
-            query::Parser parser("SELECT sequence, price_ticks, instrument_id WHERE " + predicate);
+            const std::string sql = "SELECT sequence, price_ticks, instrument_id WHERE " + predicate;
+            query::Parser parser(sql);
             auto ast = parser.parse_query();
             VT_ASSERT(ast.ok());
             auto reference = execute_query(events, ast.value().get(), QueryEngine::Reference);
