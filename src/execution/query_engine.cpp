@@ -11,6 +11,11 @@
 #include <limits>
 #include <set>
 
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define VT_QUERY_AVX2 1
+#endif
+
 namespace vectortick {
 namespace {
 using namespace ir;
@@ -192,8 +197,78 @@ Result<u64> lane(Opcode op, u64 a, u64 b, u64 c) {
         return make_error<u64>(StatusCode::NotImplemented, "Unsupported batch opcode");
     }
 }
+#if defined(VT_QUERY_AVX2)
+bool query_avx2_available() noexcept {
+    static const bool available = __builtin_cpu_supports("avx2") != 0;
+    return available;
+}
+
+bool is_dense_avx2_comparison(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::EqU64: case Opcode::EqI64:
+    case Opcode::NeU64: case Opcode::NeI64:
+    case Opcode::LtU64: case Opcode::LtI64:
+    case Opcode::LeU64: case Opcode::LeI64:
+    case Opcode::GtU64: case Opcode::GtI64:
+    case Opcode::GeU64: case Opcode::GeI64:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Target the optional ISA only in this function. The rest of the binary
+// remains usable on x86-64 hosts that do not implement AVX2.
+__attribute__((target("avx2"), noinline))
+usize dense_compare_avx2(Opcode op, const u64 *left, const u64 *right,
+                         u64 *output, usize count) noexcept {
+    const auto one = _mm256_set1_epi64x(1);
+    const auto all = _mm256_set1_epi64x(-1);
+    const auto bias = _mm256_set1_epi64x(std::numeric_limits<i64>::min());
+    const bool unsigned_order = op == Opcode::LtU64 || op == Opcode::LeU64
+        || op == Opcode::GtU64 || op == Opcode::GeU64;
+    usize i = 0;
+    for (; i + 4 <= count; i += 4) {
+        auto a = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(left + i));
+        auto b = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(right + i));
+        if (unsigned_order) {
+            // Flip the sign bit: signed comparison then implements u64 order.
+            a = _mm256_xor_si256(a, bias);
+            b = _mm256_xor_si256(b, bias);
+        }
+        __m256i mask;
+        switch (op) {
+        case Opcode::EqI64: case Opcode::EqU64:
+            mask = _mm256_cmpeq_epi64(a, b);
+            break;
+        case Opcode::NeI64: case Opcode::NeU64:
+            mask = _mm256_xor_si256(_mm256_cmpeq_epi64(a, b), all);
+            break;
+        case Opcode::LtI64: case Opcode::LtU64:
+            mask = _mm256_cmpgt_epi64(b, a);
+            break;
+        case Opcode::GtI64: case Opcode::GtU64:
+            mask = _mm256_cmpgt_epi64(a, b);
+            break;
+        case Opcode::LeI64: case Opcode::LeU64:
+            mask = _mm256_xor_si256(_mm256_cmpgt_epi64(a, b), all);
+            break;
+        default: // GeI64 / GeU64, already checked by the caller
+            mask = _mm256_xor_si256(_mm256_cmpgt_epi64(b, a), all);
+            break;
+        }
+        _mm256_storeu_si256(reinterpret_cast<__m256i *>(output + i), _mm256_and_si256(mask, one));
+    }
+    return i;
+}
+#endif
+
 Result<std::vector<u64>> batch_expression(const Function *fn,
-                                          const std::vector<const CanonicalEvent *> &events) {
+                                          const std::vector<const CanonicalEvent *> &events,
+                                          u64 &vector_comparison_lanes) {
+#if !defined(VT_QUERY_AVX2)
+    (void)vector_comparison_lanes;
+#endif
     auto plan = jit::plan_native(fn, 0);
     if (!plan.ok())
         return make_error<std::vector<u64>>(plan.status().code(), plan.status().message());
@@ -216,7 +291,20 @@ Result<std::vector<u64>> batch_expression(const Function *fn,
                     continue;
                 if (in->has_result())
                     vals[in->result()].resize(n);
-                for (usize i = 0; i < n; ++i)
+                usize first_scalar_lane = 0;
+#if defined(VT_QUERY_AVX2)
+                // Only dense blocks are eligible. Sparse CFG masks retain their
+                // exact per-lane control flow and checked arithmetic semantics.
+                if (n >= 4 && is_dense_avx2_comparison(op) && query_avx2_available()
+                    && (block == fn->entry_block()
+                        || std::all_of(mask.begin(), mask.end(), [](u8 x) { return x != 0; }))) {
+                    first_scalar_lane = dense_compare_avx2(op,
+                        vals.at(in->operand(0)).data(), vals.at(in->operand(1)).data(),
+                        vals.at(in->result()).data(), n);
+                    vector_comparison_lanes += first_scalar_lane;
+                }
+#endif
+                for (usize i = first_scalar_lane; i < n; ++i)
                     if (mask[i]) {
                         if (op == Opcode::Return) {
                             out[start + i] = in->num_operands() ? vals.at(in->operand(0))[i] : 0;
@@ -383,7 +471,7 @@ Result<QueryResult> execute_query(const std::vector<CanonicalEvent> &events,
         [&](ExpressionPlan &plan,
             const std::vector<const CanonicalEvent *> &rows) -> Result<std::vector<u64>> {
         if (engine == QueryEngine::Vector)
-            return batch_expression(plan.ir.get(), rows);
+            return batch_expression(plan.ir.get(), rows, result.vector_comparison_lanes);
         std::vector<u64> out;
         out.reserve(rows.size());
         ReferenceInterpreter interpreter;

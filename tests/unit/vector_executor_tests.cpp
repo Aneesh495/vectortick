@@ -1,12 +1,14 @@
 #include "../test_framework.hpp"
 #include "vectortick/execution/vector_executor.hpp"
 #include "vectortick/execution/reference_interpreter.hpp"
+#include "vectortick/execution/query_engine.hpp"
 #include "vectortick/query/parser.hpp"
 #include "vectortick/storage/segment_writer.hpp"
 #include "vectortick/storage/segment_reader.hpp"
 
 #include <filesystem>
 #include <vector>
+#include <limits>
 
 using namespace vectortick;
 using namespace vectortick::test;
@@ -153,4 +155,49 @@ VT_TEST(vector_executor_tests, execute_over_segment_file) {
 
     reader.close();
     std::filesystem::remove(seg_path, ec);
+}
+
+VT_TEST(vector_executor_tests, actual_sql_dense_comparisons_match_reference) {
+    const i64 prices[] = {std::numeric_limits<i64>::min(), -100, -7, 0, 1, 7,
+                         std::numeric_limits<i64>::max()};
+    const u64 values[] = {0, 1, 7, (u64{1} << 63) - 1, u64{1} << 63,
+                          std::numeric_limits<u64>::max()};
+    std::vector<CanonicalEvent> events(1027);
+    for (usize i = 0; i < events.size(); ++i) {
+        events[i].price_ticks = prices[i % 7];
+        events[i].sequence = values[(i * 5) % 6];
+        events[i].exchange_ts_ns = values[(i * 7 + i / 6) % 6];
+        events[i].instrument_id = static_cast<u32>(i % 17);
+    }
+    const char *operators[] = {"=", "!=", "<", "<=", ">", ">="};
+    for (auto op : operators) {
+        for (const std::string& predicate : {std::string("price_ticks ") + op + " -7",
+                                             std::string("sequence ") + op + " exchange_ts_ns"}) {
+            const std::string sql = "SELECT sequence, price_ticks, instrument_id WHERE " + predicate;
+            query::Parser parser(sql);
+            auto ast = parser.parse_query();
+            VT_ASSERT(ast.ok());
+            auto reference = execute_query(events, ast.value().get(), QueryEngine::Reference);
+            auto vector = execute_query(events, ast.value().get(), QueryEngine::Vector);
+            VT_ASSERT(reference.ok());
+            VT_ASSERT(vector.ok());
+            VT_ASSERT_EQ(vector.value().rows_matched, reference.value().rows_matched);
+            VT_ASSERT(vector.value().rows == reference.value().rows);
+            if (SimdDispatcher::detect_host_arch() == SimdArch::AVX2) {
+                VT_ASSERT(vector.value().vector_comparison_lanes >= 1024);
+                VT_ASSERT_EQ(vector.value().vector_comparison_lanes % 4, 0ULL);
+            } else {
+                VT_ASSERT_EQ(vector.value().vector_comparison_lanes, 0ULL);
+            }
+        }
+    }
+    // A masked second predicate must still agree with the scalar reference.
+    query::Parser parser("SELECT sequence, price_ticks WHERE price_ticks > -7 AND sequence < exchange_ts_ns");
+    auto ast = parser.parse_query();
+    VT_ASSERT(ast.ok());
+    auto reference = execute_query(events, ast.value().get(), QueryEngine::Reference);
+    auto vector = execute_query(events, ast.value().get(), QueryEngine::Vector);
+    VT_ASSERT(reference.ok());
+    VT_ASSERT(vector.ok());
+    VT_ASSERT(vector.value().rows == reference.value().rows);
 }

@@ -24,7 +24,9 @@ def main():
   with log.open('w') as f:
    f.write(json.dumps([str(x) for x in args])+'\n');f.flush();r=subprocess.run([str(x) for x in args],cwd=cwd,stdout=f,stderr=subprocess.STDOUT)
   entry={'name':name,'argv':[str(x) for x in args],'exit_code':r.returncode,'expected_exit':expected,'wall_ns':time.monotonic_ns()-start,'peak_child_rss':resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,'log':log.name};job['commands'].append(entry);dump(out/'job.json',job)
-  if r.returncode!=expected: raise RuntimeError(name+' failed: '+str(r.returncode))
+  if r.returncode!=expected:
+   print(log.read_text(errors='replace')[-12000:], file=sys.stderr)
+   raise RuntimeError(name+' failed: '+str(r.returncode))
   if any(marker in log.read_text() for marker in ('ERROR: AddressSanitizer','runtime error:','WARNING: ThreadSanitizer','LeakSanitizer: detected')): raise RuntimeError(name+' emitted a sanitizer diagnostic')
   return entry
  try:

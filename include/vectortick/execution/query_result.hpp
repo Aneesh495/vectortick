@@ -21,6 +21,7 @@ struct QueryResult {
     u64 native_invocations{0};
     u64 rows_evaluated{0};
     u64 fallback_count{0};
+    u64 vector_comparison_lanes{0}; // Actual lanes evaluated by the native SIMD comparison kernel
 };
 
 [[nodiscard]] inline const char* column_type_to_string(vts1::ColumnType type) noexcept {

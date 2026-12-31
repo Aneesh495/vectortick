@@ -6,7 +6,7 @@
 
 VectorTick is a high-performance C++20 columnar market-data analytics engine designed for financial tick ingestion, durable columnar storage, and low-latency SQL query execution.
 
-It features PCAP ingestion, durable VTS1 columnar segments with hardware CRC32C, a typed SQL query compiler, a batched executor with selected NEON operations and scalar fallbacks, native host JIT compilation with strict $W \oplus X$ security, and deterministic replay capabilities.
+It features PCAP ingestion, durable VTS1 columnar segments with hardware CRC32C, a typed SQL query compiler, a batched executor with native AVX2 dense comparisons, selected NEON primitives and scalar fallbacks, native host JIT compilation with strict $W \oplus X$ security, and deterministic replay capabilities.
 
 ---
 
@@ -18,7 +18,7 @@ It features PCAP ingestion, durable VTS1 columnar segments with hardware CRC32C,
 - **Typed SQL Query Engine**: Case-insensitive SQL lexer and parser supporting projections, aliases, `WHERE` expressions, `GROUP BY`, aggregate functions (`COUNT`, `SUM`, `MIN`, `MAX`, `AVG`), `ORDER BY`, and `LIMIT`.
 - **Multiple Execution Backends**:
   - **Scalar Reference Interpreter**: Pure functional semantic oracle with checked arithmetic.
-  - **Portable Vectorized Executor**: 1024-row batches with NEON fast paths for selected dense filters and sums. Selected-row operations and the current x86 implementation use scalar loops even on AVX2-capable hosts.
+  - **Portable Vectorized Executor**: 1024-row query batches with runtime-dispatched AVX2 signed/unsigned comparison instructions in dense IR blocks on supported x86-64 hosts. Sparse masks, checked arithmetic and remaining query operations use scalar lanes. Separate NEON primitives support dense filters and sums; the older standalone x86 filter helpers remain scalar.
   - **Host JIT Compiler**: Native machine code emission for Apple Silicon AArch64 and x86-64 with W/X memory protection. The segment-facing JIT currently materializes canonical rows before execution; direct columnar JIT access remains a separate engineering milestone.
 - **Deterministic Market Replay**: Sequence monotonicity verification, pacing and sequence checking. Replay microbenchmarks should not be interpreted as live-feed network throughput.
 - **Verification**: Unit and integration suites, native and SQL campaigns, fuzz smoke tests, and AddressSanitizer and UndefinedBehaviorSanitizer gates.
