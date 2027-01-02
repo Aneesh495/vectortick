@@ -383,3 +383,52 @@ VT_TEST(protocol_tests, book_delta_encoder_initializes_entire_wire_payload) {
     VT_ASSERT(first[one.value()] == 0xA5);
     VT_ASSERT(second[two.value()] == 0x5A);
 }
+
+VT_TEST(protocol_tests, fixed_payload_shapes_reject_malformed_control_and_data_frames) {
+    Decoder decoder;
+    Encoder encoder;
+    byte frame[512];
+    byte payload[128]{};
+    CanonicalEvent output{};
+    auto event = vectortick::event::make_trade(100, 101, 7, 42, Side::Ask, 1234, 9, 88, 2, 3);
+    auto initial = encoder.encode_event(event, frame, sizeof(frame), 12);
+    VT_ASSERT(initial.ok());
+    VT_ASSERT(decoder.decode_frame(frame, initial.value(), output).ok());
+    const auto previous = output;
+    const auto reject = [&](MessageType type, u16 flags, u32 len) {
+        Frame::write_frame(frame, type, flags, 29, 8, 222, payload, len);
+        auto result = decoder.decode_frame(frame, FrameHeader::Size + len, output);
+        VT_ASSERT(!result.ok());
+        VT_ASSERT(result.status().code() == StatusCode::InvalidPayload);
+        VT_ASSERT(output.event_type == previous.event_type);
+        VT_ASSERT(output.sequence == previous.sequence);
+        VT_ASSERT(output.price_ticks == previous.price_ticks);
+        VT_ASSERT(decoder.last_sequence() == 7);
+        VT_ASSERT(decoder.last_session_id() == 12);
+        VT_ASSERT(decoder.frames_decoded() == 1);
+    };
+    reject(MessageType::StreamMetadata, 0, 0);
+    reject(MessageType::StreamMetadata, 0, static_cast<u32>(StreamMetadata::Size - 1));
+    reject(MessageType::StreamMetadata, 0, static_cast<u32>(StreamMetadata::Size + 1));
+    reject(MessageType::EndOfStream, 0, 1);
+    reject(MessageType::Quote, 0, static_cast<u32>(QuotePayload::Size + 1));
+    reject(MessageType::Trade, 0, static_cast<u32>(TradePayload::Size + 1));
+    reject(MessageType::BookDelta, 0, static_cast<u32>(BookDeltaPayload::Size + 1));
+    reject(MessageType::Status, 0, static_cast<u32>(StatusPayload::Size + 1));
+    reject(MessageType::Heartbeat, 0, static_cast<u32>(HeartbeatPayload::Size + 1));
+    reject(MessageType::Heartbeat, MessageFlags::Compressed, static_cast<u32>(HeartbeatPayload::Size));
+    payload[30] = 3;
+    reject(MessageType::StreamMetadata, 0, static_cast<u32>(StreamMetadata::Size));
+    payload[30] = 2;
+    payload[31] = 1;
+    reject(MessageType::StreamMetadata, 0, static_cast<u32>(StreamMetadata::Size));
+    payload[31] = 0;
+    Frame::write_frame(frame, MessageType::StreamMetadata, 0, 29, 8, 222, payload,
+                       static_cast<u32>(StreamMetadata::Size));
+    VT_ASSERT(decoder.decode_frame(frame, FrameHeader::Size + StreamMetadata::Size, output).ok());
+    VT_ASSERT(output.event_type == EventType::Invalid);
+    VT_ASSERT(decoder.last_session_id() == 29);
+    VT_ASSERT(decoder.last_sequence() == 8);
+    VT_ASSERT(decoder.decode_errors() == 12);
+    VT_ASSERT(decoder.frames_decoded() == 2);
+}
