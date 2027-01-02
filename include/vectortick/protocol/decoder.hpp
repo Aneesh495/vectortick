@@ -33,6 +33,7 @@ public:
     void reset() noexcept {
         last_session_id_ = 0;
         last_sequence_ = 0;
+        has_sequence_ = false;
     }
     
     // Statistics
@@ -48,6 +49,7 @@ private:
     
     u32 last_session_id_ = 0;
     u64 last_sequence_ = 0;
+    bool has_sequence_ = false;
     u64 frames_decoded_ = 0;
     u64 decode_errors_ = 0;
 };
