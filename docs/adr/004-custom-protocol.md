@@ -18,58 +18,49 @@ We will implement a **custom wire protocol (VTP1)** optimized for our synthetic 
 
 ### Protocol Design
 
-#### Frame Structure
+#### Frame structure
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      VTP1 Frame                              │
-├─────────────────────────────────────────────────────────────┤
-│ Header (24 bytes)                                            │
-│   ├── Magic: "VT01" (4 bytes)                                │
-│   ├── Version: 0x01 (1 byte)                                 │
-│   ├── Flags (1 byte)                                         │
-│   ├── Sequence Number (8 bytes)                              │
-│   ├── Timestamp (8 bytes)                                    │
-│   ├── Message Type (1 byte)                                  │
-│   └── Payload Length (2 bytes)                               │
-├─────────────────────────────────────────────────────────────┤
-│ Payload (variable)                                           │
-│   └── Message-specific data                                  │
-├─────────────────────────────────────────────────────────────┤
-│ Trailer (4 bytes)                                            │
-│   └── CRC32C (4 bytes)                                       │
-└─────────────────────────────────────────────────────────────┘
-```
+VTP1 version 1 uses a 40-byte big-endian header, as implemented in
+`FrameHeader`. CRC32C covers the entire header with the CRC field set
+to zero, followed by the payload. There is no separate CRC trailer.
 
-#### Message Types
+| Offset | Field | Bytes |
+|---:|---|---:|
+| 0 | Magic `VTP1` | 4 |
+| 4 | Version | 1 |
+| 5 | Message type | 1 |
+| 6 | Flags | 2 |
+| 8 | Payload length | 4 |
+| 12 | Session ID | 4 |
+| 16 | Sequence | 8 |
+| 24 | Send timestamp (ns) | 8 |
+| 32 | CRC32C | 4 |
+| 36 | Reserved (zero) | 4 |
 
-| Type | Code | Description |
-|------|------|-------------|
-| Quote | 0x01 | Bid/ask price level |
-| Trade | 0x02 | Executed trade |
-| BookDelta | 0x03 | Order book change |
-| Status | 0x04 | Market status |
-| Heartbeat | 0x05 | Keep-alive |
+#### Message types and payload lengths
 
-#### Quote Message (28 bytes)
+| Name | Code | Payload bytes |
+|---|---:|---:|
+| StreamMetadata | 0 | 32 |
+| Quote | 1 | 40 |
+| Trade | 2 | 40 |
+| BookDelta | 3 | 48 |
+| Status | 4 | 16 |
+| Heartbeat | 5 | 8 |
+| EndOfStream | 255 | 0 |
 
-```
-┌───────────────────────────────────────────────────┐
-│ InstrumentId (4B) │ Side (1B) │ Reserved (3B)    │
-├───────────────────────────────────────────────────┤
-│ PriceTicks (8B) │ Quantity (8B) │ Flags (2B)     │
-└───────────────────────────────────────────────────┘
-```
+The version-1 decoder rejects a different payload length and does not
+accept compressed frames: compression is defined as a future extension,
+not implemented decompression. Metadata has a zero reserved byte and
+time resolution values 0 (ns), 1 (us), 2 (ms). BookDelta fields occupy
+44 bytes; the remaining four bytes are reserved and are always written
+as zero by the encoder. Older encoders did not initialize these bytes,
+so readers continue to ignore that historical padding. CRC-valid
+payloads that fail the message contract do not advance decode state.
 
-#### Trade Message (32 bytes)
-
-```
-┌───────────────────────────────────────────────────┐
-│ InstrumentId (4B) │ AggressorSide (1B) │ Reserved │
-├───────────────────────────────────────────────────┤
-│ PriceTicks (8B) │ Quantity (8B) │ TradeId (8B)    │
-└───────────────────────────────────────────────────┘
-```
+See [messages.hpp](../../include/vectortick/protocol/messages.hpp) for
+field offsets and [frame.hpp](../../include/vectortick/protocol/frame.hpp)
+for the wire implementation.
 
 ## Rationale
 

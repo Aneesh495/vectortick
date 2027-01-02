@@ -9,7 +9,7 @@ namespace vectortick {
 
 namespace vtp1 {
 
-// Quote message payload (32 bytes)
+// Quote message payload (40 bytes)
 struct QuotePayload {
     u64 exchange_ts_ns;
     u32 instrument_id;
@@ -137,6 +137,9 @@ struct BookDeltaPayload {
         write_be_u16(buffer + 36, venue_id);
         write_be_u16(buffer + 38, source_id);
         write_be_u32(buffer + 40, flags);
+        // VTP1 retains the 48-byte payload, including four reserved bytes.
+        // Never copy uninitialized caller buffer contents onto the wire.
+        write_be_u32(buffer + 44, 0);
     }
 };
 
