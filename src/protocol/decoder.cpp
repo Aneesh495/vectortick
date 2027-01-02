@@ -32,12 +32,15 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
     // Decode based on message type
     MessageType msg_type = static_cast<MessageType>(header.message_type);
 
-    event.receive_ts_ns = receive_ts_ns > 0 ? receive_ts_ns : header.send_timestamp_ns;
-    event.sequence = header.sequence;
+    // Publish only after every payload check succeeds; the caller may retain
+    // the previous accepted event across a rejected frame.
+    CanonicalEvent candidate{};
+    candidate.receive_ts_ns = receive_ts_ns > 0 ? receive_ts_ns : header.send_timestamp_ns;
+    candidate.sequence = header.sequence;
 
     switch (msg_type) {
     case MessageType::Quote: {
-        auto s = decode_quote(payload, header.payload_length, event);
+        auto s = decode_quote(payload, header.payload_length, candidate);
         if (!s.ok()) {
             decode_errors_++;
             return make_error<usize>(s.code(), s.message());
@@ -45,7 +48,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
         break;
     }
     case MessageType::Trade: {
-        auto s = decode_trade(payload, header.payload_length, event);
+        auto s = decode_trade(payload, header.payload_length, candidate);
         if (!s.ok()) {
             decode_errors_++;
             return make_error<usize>(s.code(), s.message());
@@ -53,7 +56,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
         break;
     }
     case MessageType::BookDelta: {
-        auto s = decode_book_delta(payload, header.payload_length, event);
+        auto s = decode_book_delta(payload, header.payload_length, candidate);
         if (!s.ok()) {
             decode_errors_++;
             return make_error<usize>(s.code(), s.message());
@@ -61,7 +64,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
         break;
     }
     case MessageType::Status: {
-        auto s = decode_status(payload, header.payload_length, event);
+        auto s = decode_status(payload, header.payload_length, candidate);
         if (!s.ok()) {
             decode_errors_++;
             return make_error<usize>(s.code(), s.message());
@@ -69,7 +72,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
         break;
     }
     case MessageType::Heartbeat: {
-        auto s = decode_heartbeat(payload, header.payload_length, event);
+        auto s = decode_heartbeat(payload, header.payload_length, candidate);
         if (!s.ok()) {
             decode_errors_++;
             return make_error<usize>(s.code(), s.message());
@@ -78,6 +81,8 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
     }
     case MessageType::StreamMetadata:
     case MessageType::EndOfStream:
+        event.receive_ts_ns = candidate.receive_ts_ns;
+        event.sequence = candidate.sequence;
         event.event_type = EventType::Invalid;
         last_session_id_ = header.session_id;
         last_sequence_ = header.sequence;
@@ -90,6 +95,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
         return make_error<usize>(StatusCode::InvalidMessageType, "Unknown message type");
     }
 
+    event = candidate;
     last_session_id_ = header.session_id;
     last_sequence_ = header.sequence;
     has_sequence_ = true;
