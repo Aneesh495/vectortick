@@ -22,7 +22,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
     }
 
     // Check sequence monotonicity
-    if (header.sequence <= last_sequence_ &&
+    if (has_sequence_ && header.sequence <= last_sequence_ &&
         header.message_type != static_cast<u8>(MessageType::StreamMetadata) &&
         header.message_type != static_cast<u8>(MessageType::EndOfStream)) {
         decode_errors_++;
@@ -81,6 +81,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
         event.event_type = EventType::Invalid;
         last_session_id_ = header.session_id;
         last_sequence_ = header.sequence;
+        has_sequence_ = true;
         // These are control messages, not events
         frames_decoded_++;
         return consumed;
@@ -91,6 +92,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
 
     last_session_id_ = header.session_id;
     last_sequence_ = header.sequence;
+    has_sequence_ = true;
     frames_decoded_++;
     return consumed;
 }
