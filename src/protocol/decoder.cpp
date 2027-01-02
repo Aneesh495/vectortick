@@ -34,7 +34,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
 
     // Publish only after every payload check succeeds; the caller may retain
     // the previous accepted event across a rejected frame.
-    CanonicalEvent candidate = event;
+    CanonicalEvent candidate{};
     candidate.receive_ts_ns = receive_ts_ns > 0 ? receive_ts_ns : header.send_timestamp_ns;
     candidate.sequence = header.sequence;
 
@@ -81,8 +81,9 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
     }
     case MessageType::StreamMetadata:
     case MessageType::EndOfStream:
-        candidate.event_type = EventType::Invalid;
-        event = candidate;
+        event.receive_ts_ns = candidate.receive_ts_ns;
+        event.sequence = candidate.sequence;
+        event.event_type = EventType::Invalid;
         last_session_id_ = header.session_id;
         last_sequence_ = header.sequence;
         has_sequence_ = true;
