@@ -242,3 +242,58 @@ VT_TEST(protocol_tests, control_frames_preserve_sequence_contract) {
     VT_ASSERT(!result.ok());
     VT_ASSERT(result.status().code() == StatusCode::SequenceNotMonotonic);
 }
+
+VT_TEST(protocol_tests, rejected_payload_preserves_previous_event_and_sequence) {
+    Decoder decoder;
+    Encoder encoder;
+    byte buffer[512];
+    auto input = event::make_trade(100, 101, 7, 42, Side::Ask, 1234, 9, 88, 2, 3);
+    auto encoded = encoder.encode_event(input, buffer, sizeof(buffer), 12);
+    VT_ASSERT(encoded.ok());
+    CanonicalEvent output{};
+    VT_ASSERT(decoder.decode_frame(buffer, encoded.value(), output, 101).ok());
+    const auto previous = output;
+    const auto unchanged = [&] {
+        VT_ASSERT(output.exchange_ts_ns == previous.exchange_ts_ns);
+        VT_ASSERT(output.receive_ts_ns == previous.receive_ts_ns);
+        VT_ASSERT(output.sequence == previous.sequence);
+        VT_ASSERT(output.instrument_id == previous.instrument_id);
+        VT_ASSERT(output.event_type == previous.event_type);
+        VT_ASSERT(output.side == previous.side);
+        VT_ASSERT(output.flags == previous.flags);
+        VT_ASSERT(output.price_ticks == previous.price_ticks);
+        VT_ASSERT(output.quantity == previous.quantity);
+        VT_ASSERT(output.venue_id == previous.venue_id);
+        VT_ASSERT(output.source_id == previous.source_id);
+        VT_ASSERT(output.trade_or_order_id == previous.trade_or_order_id);
+        VT_ASSERT(decoder.last_sequence() == 7);
+        VT_ASSERT(decoder.last_session_id() == 12);
+        VT_ASSERT(decoder.frames_decoded() == 1);
+    };
+    for (auto type : {MessageType::Quote, MessageType::Trade, MessageType::BookDelta,
+                      MessageType::Status, MessageType::Heartbeat}) {
+        Frame::write_frame(buffer, type, 0, 29, 8, 222, nullptr, 0);
+        auto rejected = decoder.decode_frame(buffer, FrameHeader::Size, output, 333);
+        VT_ASSERT(!rejected.ok());
+        VT_ASSERT(rejected.status().code() == StatusCode::InvalidPayload);
+        unchanged();
+    }
+    // A complete CRC-valid payload can still fail semantic validation.
+    input.sequence = 8;
+    input.instrument_id = Limits::MaxInstruments;
+    encoded = encoder.encode_event(input, buffer, sizeof(buffer), 29);
+    VT_ASSERT(encoded.ok());
+    auto rejected = decoder.decode_frame(buffer, encoded.value(), output, 333);
+    VT_ASSERT(!rejected.ok());
+    VT_ASSERT(rejected.status().code() == StatusCode::InvalidPayload);
+    unchanged();
+    input.instrument_id = 43;
+    encoded = encoder.encode_event(input, buffer, sizeof(buffer), 29);
+    VT_ASSERT(encoded.ok());
+    VT_ASSERT(decoder.decode_frame(buffer, encoded.value(), output, 333).ok());
+    VT_ASSERT(output.sequence == 8);
+    VT_ASSERT(output.instrument_id == 43);
+    VT_ASSERT(decoder.last_session_id() == 29);
+    VT_ASSERT(decoder.frames_decoded() == 2);
+    VT_ASSERT(decoder.decode_errors() == 6);
+}
