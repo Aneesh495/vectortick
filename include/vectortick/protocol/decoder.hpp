@@ -17,7 +17,9 @@ public:
     Decoder() = default;
     
     // Decode a complete frame into canonical event
-    // Returns bytes consumed or error
+    // Returns bytes consumed or error. Errors preserve the caller's previous
+    // event and the last accepted session/sequence. Accepted control frames
+    // set receive timestamp, sequence and event_type=Invalid only.
     [[nodiscard]] Result<usize> decode_frame(const byte* data, 
                                               usize size,
                                               CanonicalEvent& event,
