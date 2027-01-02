@@ -120,6 +120,9 @@ Status Decoder::decode_quote(const byte *payload, u32 len, CanonicalEvent &event
     event.trade_or_order_id = 0;
 
     Side s = static_cast<Side>(quote.side);
+    if (s != Side::Bid && s != Side::Ask) {
+        return Status(StatusCode::InvalidPayload, "Invalid quote side");
+    }
     if (s == Side::Ask) {
         event.side = Side::Ask;
         event.price_ticks = quote.ask_price_ticks;
@@ -218,7 +221,7 @@ Status Decoder::decode_heartbeat(const byte *payload, u32 len, CanonicalEvent &e
     event.source_id = 0;
     event.trade_or_order_id = 0;
 
-    return Status::OK();
+    return event::validate(event);
 }
 
 // Encoder implementation

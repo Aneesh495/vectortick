@@ -297,3 +297,66 @@ VT_TEST(protocol_tests, rejected_payload_preserves_previous_event_and_sequence) 
     VT_ASSERT(decoder.frames_decoded() == 2);
     VT_ASSERT(decoder.decode_errors() == 6);
 }
+
+VT_TEST(protocol_tests, quote_rejects_unrecognized_wire_side) {
+    Decoder decoder;
+    QuotePayload quote{};
+    quote.exchange_ts_ns = 100;
+    quote.instrument_id = 42;
+    quote.bid_price_ticks = 1234;
+    quote.bid_quantity = 9;
+    quote.ask_price_ticks = 1235;
+    quote.ask_quantity = 12;
+    byte payload[QuotePayload::Size];
+    byte frame[512];
+    CanonicalEvent output{};
+    for (u8 invalid : {u8(2), u8(127), u8(255)}) {
+        quote.side = invalid;
+        quote.write_to(payload);
+        Frame::write_frame(frame, MessageType::Quote, 0, 12, 1, 101, payload, QuotePayload::Size);
+        auto result = decoder.decode_frame(frame, FrameHeader::Size + QuotePayload::Size, output);
+        VT_ASSERT(!result.ok());
+        VT_ASSERT(result.status().code() == StatusCode::InvalidPayload);
+        VT_ASSERT(decoder.frames_decoded() == 0);
+    }
+    for (u8 valid : {u8(0), u8(1)}) {
+        quote.side = valid;
+        quote.write_to(payload);
+        Frame::write_frame(frame, MessageType::Quote, 0, 12, u64(valid + 1), 101, payload, QuotePayload::Size);
+        auto result = decoder.decode_frame(frame, FrameHeader::Size + QuotePayload::Size, output);
+        VT_ASSERT(result.ok());
+        VT_ASSERT(output.side == static_cast<Side>(valid));
+        VT_ASSERT(output.price_ticks == (valid == 0 ? 1234 : 1235));
+        VT_ASSERT(output.quantity == (valid == 0 ? 9 : 12));
+    }
+    VT_ASSERT(decoder.decode_errors() == 3);
+}
+
+VT_TEST(protocol_tests, heartbeat_enforces_canonical_timestamp_bounds) {
+    Decoder decoder;
+    byte payload[HeartbeatPayload::Size];
+    byte frame[512];
+    CanonicalEvent output{};
+    const auto decode = [&](u64 exchange, u64 sent, u64 received, u64 sequence) {
+        HeartbeatPayload hb{};
+        hb.exchange_ts_ns = exchange;
+        hb.write_to(payload);
+        Frame::write_frame(frame, MessageType::Heartbeat, 0, 12, sequence, sent, payload, HeartbeatPayload::Size);
+        return decoder.decode_frame(frame, FrameHeader::Size + HeartbeatPayload::Size, output, received);
+    };
+    const u64 bound = Limits::MaxTimestamp;
+    for (auto invalid : {0, 1, 2}) {
+        auto result = decode(invalid == 0 ? bound + 1 : bound,
+                             invalid == 1 ? bound + 1 : bound,
+                             invalid == 2 ? bound + 1 : 0, 1);
+        VT_ASSERT(!result.ok());
+        VT_ASSERT(result.status().code() == StatusCode::InvalidTimestamp);
+        VT_ASSERT(decoder.frames_decoded() == 0);
+    }
+    VT_ASSERT(decode(bound, bound, 0, 1).ok());
+    VT_ASSERT(output.exchange_ts_ns == bound && output.receive_ts_ns == bound);
+    VT_ASSERT(output.event_type == EventType::Heartbeat);
+    VT_ASSERT(decode(bound, bound, bound, 2).ok());
+    VT_ASSERT(decoder.frames_decoded() == 2);
+    VT_ASSERT(decoder.decode_errors() == 3);
+}
