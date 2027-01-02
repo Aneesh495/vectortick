@@ -148,3 +148,97 @@ VT_TEST(protocol_tests, sequence_non_monotonic_rejected) {
     VT_ASSERT(!res2.ok());
     VT_ASSERT(res2.status().code() == StatusCode::SequenceNotMonotonic);
 }
+
+VT_TEST(protocol_tests, sequence_zero_is_first_value_not_a_sentinel) {
+    Encoder encoder;
+    Decoder decoder;
+    CanonicalEvent event{};
+    event.event_type = EventType::Trade;
+    event.side = Side::Bid;
+    event.instrument_id = 7;
+    event.price_ticks = 125;
+    event.quantity = 3;
+    byte buffer[512];
+    CanonicalEvent decoded{};
+    const auto check = [&](u64 sequence, bool valid) {
+        event.sequence = sequence;
+        auto encoded = encoder.encode_event(event, buffer, sizeof(buffer), 42);
+        VT_ASSERT(encoded.ok());
+        auto result = decoder.decode_frame(buffer, encoded.value(), decoded);
+        VT_ASSERT(result.ok() == valid);
+        if (valid) {
+            VT_ASSERT(decoded.sequence == sequence);
+            VT_ASSERT(decoder.last_sequence() == sequence);
+            VT_ASSERT(decoder.last_session_id() == 42);
+        } else {
+            VT_ASSERT(result.status().code() == StatusCode::SequenceNotMonotonic);
+        }
+    };
+    check(0, true);
+    check(0, false);
+    check(1, true);
+    check(0, false);
+    check(1, false);
+    check(2, true);
+    VT_ASSERT(decoder.frames_decoded() == 3);
+    VT_ASSERT(decoder.decode_errors() == 3);
+    decoder.reset();
+    check(0, true);
+    check(0, false);
+}
+
+VT_TEST(protocol_tests, rejected_frame_does_not_initialize_sequence) {
+    Decoder decoder;
+    Encoder encoder;
+    CanonicalEvent event{};
+    event.event_type = EventType::Trade;
+    event.sequence = 100;
+    event.side = Side::Bid;
+    byte buffer[512];
+    auto encoded = encoder.encode_event(event, buffer, sizeof(buffer), 42);
+    VT_ASSERT(encoded.ok());
+    buffer[FrameHeader::Size + 2] ^= 0xff;
+    CanonicalEvent decoded{};
+    auto result = decoder.decode_frame(buffer, encoded.value(), decoded);
+    VT_ASSERT(!result.ok());
+    VT_ASSERT(result.status().code() == StatusCode::InvalidChecksum);
+    event.sequence = 0;
+    encoded = encoder.encode_event(event, buffer, sizeof(buffer), 42);
+    VT_ASSERT(encoded.ok());
+    VT_ASSERT(decoder.decode_frame(buffer, encoded.value(), decoded).ok());
+    VT_ASSERT(decoder.frames_decoded() == 1);
+    VT_ASSERT(decoder.decode_errors() == 1);
+}
+
+VT_TEST(protocol_tests, control_frames_preserve_sequence_contract) {
+    Decoder decoder;
+    Encoder encoder;
+    byte buffer[512];
+    StreamMetadata metadata{};
+    auto encoded = encoder.encode_metadata(metadata, buffer, sizeof(buffer), 42, 0);
+    VT_ASSERT(encoded.ok());
+    CanonicalEvent decoded{};
+    VT_ASSERT(decoder.decode_frame(buffer, encoded.value(), decoded).ok());
+    CanonicalEvent event{};
+    event.event_type = EventType::Trade;
+    event.side = Side::Bid;
+    event.sequence = 0;
+    encoded = encoder.encode_event(event, buffer, sizeof(buffer), 42);
+    VT_ASSERT(encoded.ok());
+    auto result = decoder.decode_frame(buffer, encoded.value(), decoded);
+    VT_ASSERT(!result.ok());
+    VT_ASSERT(result.status().code() == StatusCode::SequenceNotMonotonic);
+    event.sequence = 1;
+    encoded = encoder.encode_event(event, buffer, sizeof(buffer), 42);
+    VT_ASSERT(encoded.ok());
+    VT_ASSERT(decoder.decode_frame(buffer, encoded.value(), decoded).ok());
+    encoded = encoder.encode_end_of_stream(buffer, sizeof(buffer), 42, 2, 0);
+    VT_ASSERT(encoded.ok());
+    VT_ASSERT(decoder.decode_frame(buffer, encoded.value(), decoded).ok());
+    event.sequence = 2;
+    encoded = encoder.encode_event(event, buffer, sizeof(buffer), 42);
+    VT_ASSERT(encoded.ok());
+    result = decoder.decode_frame(buffer, encoded.value(), decoded);
+    VT_ASSERT(!result.ok());
+    VT_ASSERT(result.status().code() == StatusCode::SequenceNotMonotonic);
+}
