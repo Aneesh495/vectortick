@@ -360,3 +360,26 @@ VT_TEST(protocol_tests, heartbeat_enforces_canonical_timestamp_bounds) {
     VT_ASSERT(decoder.frames_decoded() == 2);
     VT_ASSERT(decoder.decode_errors() == 3);
 }
+
+VT_TEST(protocol_tests, book_delta_encoder_initializes_entire_wire_payload) {
+    Encoder encoder;
+    byte first[512];
+    byte second[512];
+    std::memset(first, 0xA5, sizeof(first));
+    std::memset(second, 0x5A, sizeof(second));
+    auto input = event::make_trade(100, 101, 7, 42, Side::Ask, 1234, 9, 88, 2, 3);
+    input.event_type = EventType::BookDelta;
+    auto one = encoder.encode_event(input, first, sizeof(first), 12);
+    auto two = encoder.encode_event(input, second, sizeof(second), 12);
+    VT_ASSERT(one.ok() && two.ok());
+    VT_ASSERT(one.value() == FrameHeader::Size + BookDeltaPayload::Size);
+    VT_ASSERT(two.value() == one.value());
+    for (usize i = 44; i < BookDeltaPayload::Size; ++i) {
+        VT_ASSERT(first[FrameHeader::Size + i] == 0);
+        VT_ASSERT(second[FrameHeader::Size + i] == 0);
+    }
+    VT_ASSERT(std::memcmp(first, second, one.value()) == 0);
+    // Output outside the encoded frame is not overwritten.
+    VT_ASSERT(first[one.value()] == 0xA5);
+    VT_ASSERT(second[two.value()] == 0x5A);
+}
