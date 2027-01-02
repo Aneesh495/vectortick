@@ -21,6 +21,11 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
         return make_error<usize>(status.code(), status.message());
     }
 
+    if ((header.flags & MessageFlags::Compressed) != 0) {
+        decode_errors_++;
+        return make_error<usize>(StatusCode::InvalidPayload, "Compressed VTP1 payloads are not supported");
+    }
+
     // Check sequence monotonicity
     if (has_sequence_ && header.sequence <= last_sequence_ &&
         header.message_type != static_cast<u8>(MessageType::StreamMetadata) &&
@@ -80,7 +85,22 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
         break;
     }
     case MessageType::StreamMetadata:
-    case MessageType::EndOfStream:
+    case MessageType::EndOfStream: {
+        if (msg_type == MessageType::StreamMetadata) {
+            if (header.payload_length != StreamMetadata::Size) {
+                decode_errors_++;
+                return make_error<usize>(StatusCode::InvalidPayload, "Invalid stream metadata length");
+            }
+            StreamMetadata metadata{};
+            metadata.read_from(payload);
+            if (metadata.reserved != 0 || metadata.time_resolution > 2) {
+                decode_errors_++;
+                return make_error<usize>(StatusCode::InvalidPayload, "Invalid stream metadata fields");
+            }
+        } else if (header.payload_length != 0) {
+            decode_errors_++;
+            return make_error<usize>(StatusCode::InvalidPayload, "End of stream must have no payload");
+        }
         event.receive_ts_ns = candidate.receive_ts_ns;
         event.sequence = candidate.sequence;
         event.event_type = EventType::Invalid;
@@ -90,6 +110,7 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
         // These are control messages, not events
         frames_decoded_++;
         return consumed;
+    }
     default:
         decode_errors_++;
         return make_error<usize>(StatusCode::InvalidMessageType, "Unknown message type");
@@ -104,8 +125,8 @@ Result<usize> Decoder::decode_frame(const byte *data, usize size, CanonicalEvent
 }
 
 Status Decoder::decode_quote(const byte *payload, u32 len, CanonicalEvent &event) noexcept {
-    if (len < QuotePayload::Size) {
-        return Status(StatusCode::InvalidPayload, "Quote payload too small");
+    if (len != QuotePayload::Size) {
+        return Status(StatusCode::InvalidPayload, "Quote payload length is invalid");
     }
 
     QuotePayload quote;
@@ -137,8 +158,8 @@ Status Decoder::decode_quote(const byte *payload, u32 len, CanonicalEvent &event
 }
 
 Status Decoder::decode_trade(const byte *payload, u32 len, CanonicalEvent &event) noexcept {
-    if (len < TradePayload::Size) {
-        return Status(StatusCode::InvalidPayload, "Trade payload too small");
+    if (len != TradePayload::Size) {
+        return Status(StatusCode::InvalidPayload, "Trade payload length is invalid");
     }
 
     TradePayload trade;
@@ -159,8 +180,8 @@ Status Decoder::decode_trade(const byte *payload, u32 len, CanonicalEvent &event
 }
 
 Status Decoder::decode_book_delta(const byte *payload, u32 len, CanonicalEvent &event) noexcept {
-    if (len < BookDeltaPayload::Size) {
-        return Status(StatusCode::InvalidPayload, "BookDelta payload too small");
+    if (len != BookDeltaPayload::Size) {
+        return Status(StatusCode::InvalidPayload, "BookDelta payload length is invalid");
     }
 
     BookDeltaPayload delta;
@@ -181,8 +202,8 @@ Status Decoder::decode_book_delta(const byte *payload, u32 len, CanonicalEvent &
 }
 
 Status Decoder::decode_status(const byte *payload, u32 len, CanonicalEvent &event) noexcept {
-    if (len < StatusPayload::Size) {
-        return Status(StatusCode::InvalidPayload, "Status payload too small");
+    if (len != StatusPayload::Size) {
+        return Status(StatusCode::InvalidPayload, "Status payload length is invalid");
     }
 
     StatusPayload status;
@@ -203,8 +224,8 @@ Status Decoder::decode_status(const byte *payload, u32 len, CanonicalEvent &even
 }
 
 Status Decoder::decode_heartbeat(const byte *payload, u32 len, CanonicalEvent &event) noexcept {
-    if (len < HeartbeatPayload::Size) {
-        return Status(StatusCode::InvalidPayload, "Heartbeat payload too small");
+    if (len != HeartbeatPayload::Size) {
+        return Status(StatusCode::InvalidPayload, "Heartbeat payload length is invalid");
     }
 
     HeartbeatPayload hb;
